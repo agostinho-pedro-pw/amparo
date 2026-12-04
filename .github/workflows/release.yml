@@ -1,0 +1,178 @@
+name: Release
+
+on:
+  # Manual release from the GitHub Actions tab
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: true
+        default: 'latest'
+      prerelease:
+        description: 'Mark as prerelease'
+        type: boolean
+        required: true
+        default: true
+
+  # Automatic release when a version tag is pushed
+  push:
+    tags:
+      - 'v*.*.*'
+    branches:
+      - main
+    paths:
+      - 'apps/child-android/**'
+      - 'apps/child-windows/**'
+      - '.github/workflows/android.yml'
+      - '.github/workflows/windows.yml'
+      - '.github/workflows/release.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve tag
+        id: resolve
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_type }}" = "tag" ]; then
+            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+            echo "prerelease=${{ github.event.inputs.prerelease }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=latest" >> "$GITHUB_OUTPUT"
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Wait for Windows CI artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 60); do
+            run=$(gh run list --workflow windows.yml --branch main --json databaseId,headSha,status,conclusion --limit 20 | jq -c '.[] | select(.headSha == "${{ github.sha }}")' | head -1)
+            if [ -n "$run" ]; then
+              status=$(echo "$run" | jq -r '.status')
+              conclusion=$(echo "$run" | jq -r '.conclusion')
+              if [ "$status" = "completed" ] && [ "$conclusion" = "success" ]; then
+                echo "Windows CI is ready."
+                exit 0
+              elif [ "$status" = "completed" ]; then
+                echo "Windows CI failed: $conclusion"
+                exit 1
+              fi
+            else
+              echo "No Windows CI run for this commit; will download the latest main artifact."
+              exit 0
+            fi
+            echo "Waiting for Windows CI... attempt $i"
+            sleep 30
+          done
+          echo "Timed out waiting for Windows CI"
+          exit 1
+
+      - name: Wait for Android CI artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 60); do
+            run=$(gh run list --workflow android.yml --branch main --json databaseId,headSha,status,conclusion --limit 20 | jq -c '.[] | select(.headSha == "${{ github.sha }}")' | head -1)
+            if [ -n "$run" ]; then
+              status=$(echo "$run" | jq -r '.status')
+              conclusion=$(echo "$run" | jq -r '.conclusion')
+              if [ "$status" = "completed" ] && [ "$conclusion" = "success" ]; then
+                echo "Android CI is ready."
+                exit 0
+              elif [ "$status" = "completed" ]; then
+                echo "Android CI failed: $conclusion"
+                exit 1
+              fi
+            else
+              echo "No Android CI run for this commit; will download the latest main artifact."
+              exit 0
+            fi
+            echo "Waiting for Android CI... attempt $i"
+            sleep 30
+          done
+          echo "Timed out waiting for Android CI"
+          exit 1
+
+      - name: Update latest tag (for rolling releases)
+        if: steps.resolve.outputs.tag == 'latest'
+        run: |
+          git tag -f latest
+          git push -f origin latest
+
+      - name: Download latest Android debug APK
+        uses: dawidd6/action-download-artifact@v6
+        with:
+          workflow: android.yml
+          branch: main
+          name: sproutshield-child-android-debug
+          path: ./artifacts/android
+          if_no_artifact_found: fail
+
+      - name: Download latest Windows release artifacts
+        uses: dawidd6/action-download-artifact@v6
+        with:
+          workflow: windows.yml
+          branch: main
+          name: sproutshield-child-windows-release
+          path: ./artifacts/windows
+          if_no_artifact_found: fail
+
+      - name: Download latest Windows installer
+        uses: dawidd6/action-download-artifact@v6
+        with:
+          workflow: windows.yml
+          branch: main
+          name: sproutshield-child-windows-installer
+          path: ./artifacts/windows-installer
+          if_no_artifact_found: fail
+
+      - name: Package Windows artifacts
+        run: |
+          mkdir -p ./release
+          find ./artifacts/android -name '*.apk' -exec cp {} ./release/ \;
+          cd ./artifacts/windows
+          zip -r ../../release/sproutshield-child-windows-release.zip .
+          cp ../windows-installer/*.exe ../../release/
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.resolve.outputs.tag }}
+          name: SproutShield ${{ steps.resolve.outputs.tag }}
+          body: |
+            Automated release for SproutShield.
+
+            ## Downloads
+            - **Android debug APK**: `app-debug.apk`
+            - **Windows installer**: `sproutshield-child-agent-X.Y.Z-setup.exe` — download, run, and the service is installed automatically.
+            - **Windows standalone files**: `sproutshield-child-windows-release.zip`
+
+            ## Notes
+            - The Android APK is a debug build for local testing.
+            - The Windows installer requires Administrator rights and installs the SproutShield Child Agent as a Windows Service.
+            - The standalone zip is useful if you prefer to install the service manually.
+            - See [docs/REAL_DEVICE_TEST.md](https://github.com/jodendaal/sproutshield/blob/main/docs/REAL_DEVICE_TEST.md) for setup instructions.
+          prerelease: ${{ steps.resolve.outputs.prerelease == 'true' }}
+          files: ./release/*
+          fail_on_unmatched_files: true
+
+      - name: Prune old releases (keep latest 3 versioned)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          old_tags=$(gh release list --limit 100 --json tagName,createdAt \
+            | jq -r '[.[] | select(.tagName != "latest")] | sort_by(.createdAt) | reverse | .[3:] | .[].tagName')
+          for tag in $old_tags; do
+            echo "Deleting old release $tag..."
+            gh release delete "$tag" --yes || true
+          done

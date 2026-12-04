@@ -1,0 +1,83 @@
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.env*.local
+.env
+
+# Android
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+
+# macOS / Linux
+.DS_Store
+*.swp
+*.swo
+*~
+
+# IDEs
+.vscode/
+!.vscode/extensions.json
+.idea/
+*.sublime-*
+
+# OS
+Thumbs.db
+
+# Secrets
+*.keystore
+*.jks
+key.properties
+service-account.json
+google-services.json
+
+# Lighthouse Keeper model files (downloaded by scripts/fetch-keeper.sh)
+apps/child-android/app/src/main/assets/keeper.onnx
+apps/child-android/app/src/main/assets/keeper.spm
+apps/child-android/app/src/main/assets/keeper.json
+apps/child-android/app/src/main/assets/toxic.onnx
+apps/child-android/app/src/main/assets/toxic-vocab.txt
+keeper/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# SQLite databases
+*.db
+*.sqlite
+*.sqlite3
+services/server/sproutshield.db
+
+# .NET / Windows
+bin/
+obj/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+.vs/
+*.dll
+*.exe
+*.pdb
+*.cache
+
+# Windows app packages
+AppPackages/
+BundleArtifacts/

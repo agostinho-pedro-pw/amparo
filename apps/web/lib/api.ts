@@ -1,0 +1,288 @@
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
+function buildUrl(path: string): string {
+  const base = API_URL.replace(/\/$/, "");
+  // If the base already ends with /api and the path starts with /api,
+  // strip the duplicate segment so /api + /api/v1/... becomes /api/v1/...
+  if (base.endsWith("/api") && path.startsWith("/api/")) {
+    return `${base}${path.slice(4)}`;
+  }
+  return `${base}${path}`;
+}
+
+function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem("sproutshield_token");
+}
+
+async function fetchJson(path: string, options: RequestInit = {}) {
+  const token = getToken();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(options.headers as Record<string, string>),
+  };
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+
+  const res = await fetch(buildUrl(path), { ...options, headers });
+  if (!res.ok) {
+    let detail = `O pedido falhou (${res.status})`;
+    try {
+      const body = await res.json();
+      detail = body.detail || JSON.stringify(body);
+    } catch {
+      /* ignore */
+    }
+    throw new Error(detail);
+  }
+  if (res.status === 204) return null;
+  return res.json();
+}
+
+export const api = {
+  // Auth
+  register: (data: { email: string; password: string; name: string }) =>
+    fetchJson("/api/v1/auth/register", { method: "POST", body: JSON.stringify(data) }),
+  login: (email: string, password: string) =>
+    fetchJson("/api/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ username: email, password }),
+    }),
+
+  // Families
+  createFamily: (name: string) =>
+    fetchJson("/api/v1/families", { method: "POST", body: JSON.stringify({ name }) }),
+  getFamily: (id: string) => fetchJson(`/api/v1/families/${id}`),
+  listFamilies: () => fetchJson("/api/v1/families"),
+  updateFamily: (id: string, name: string) =>
+    fetchJson(`/api/v1/families/${id}`, { method: "PUT", body: JSON.stringify({ name }) }),
+  addChild: (familyId: string, name: string) =>
+    fetchJson(`/api/v1/families/${familyId}/children`, { method: "POST", body: JSON.stringify({ name }) }),
+
+  // Devices
+  generatePairingCode: (data: { family_id: string; name: string; platform: string }) =>
+    fetchJson("/api/v1/devices/pairing-code", { method: "POST", body: JSON.stringify(data) }),
+  getDevice: (id: string) => fetchJson(`/api/v1/devices/${id}`),
+  getDevicePolicy: (id: string) => fetchJson(`/api/v1/devices/${id}/policy/parent`),
+  updateDevicePolicy: (id: string, policy: Policy) =>
+    fetchJson(`/api/v1/devices/${id}/policy`, { method: "PUT", body: JSON.stringify(policy) }),
+  getDeviceLocation: (id: string) => fetchJson(`/api/v1/devices/${id}/location`),
+  deleteDevice: (id: string) => fetchJson(`/api/v1/devices/${id}`, { method: "DELETE" }),
+  getDeviceUsage: (id: string, fromDate?: string, toDate?: string) => {
+    const params = new URLSearchParams();
+    if (fromDate) params.set("from_date", fromDate);
+    if (toDate) params.set("to_date", toDate);
+    return fetchJson(`/api/v1/devices/${id}/usage/parent?${params.toString()}`);
+  },
+  assignDeviceChild: (id: string, childUserId: string | null) =>
+    fetchJson(`/api/v1/devices/${id}/child`, {
+      method: "PUT",
+      body: JSON.stringify({ child_user_id: childUserId }),
+    }),
+
+  // Alerts
+  listAlerts: (
+    familyId: string,
+    params?: {
+      skip?: number;
+      limit?: number;
+      category?: string;
+      severity?: string;
+      device_id?: string;
+      confidence_min?: number;
+      confidence_max?: number;
+      from_date?: string;
+      to_date?: string;
+      sort_by?: string;
+      sort_order?: "asc" | "desc";
+      q?: string;
+      unacknowledged_only?: boolean;
+    }
+  ) => {
+    const query = new URLSearchParams();
+    if (params) {
+      Object.entries(params).forEach(([key, value]) => {
+        if (value !== undefined && value !== null && value !== "") {
+          query.set(key, String(value));
+        }
+      });
+    }
+    return fetchJson(`/api/v1/families/${familyId}/alerts?${query.toString()}`) as Promise<{
+      items: Alert[];
+      total: number;
+    }>;
+  },
+  acknowledgeAlert: (familyId: string, alertId: string) =>
+    fetchJson(`/api/v1/families/${familyId}/alerts/${alertId}/acknowledge`, { method: "PUT" }),
+  bulkAcknowledgeAlerts: (familyId: string, alertIds?: string[]) =>
+    fetchJson(`/api/v1/families/${familyId}/alerts/acknowledge`, {
+      method: "PUT",
+      body: JSON.stringify(alertIds ? { alert_ids: alertIds } : {}),
+    }),
+  bulkDeleteAlerts: (familyId: string, alertIds?: string[], deleteAll = false) =>
+    fetchJson(`/api/v1/families/${familyId}/alerts${deleteAll ? "?delete_all=true" : ""}`, {
+      method: "DELETE",
+      body: JSON.stringify(alertIds ? { alert_ids: alertIds } : {}),
+    }),
+
+  // Usage
+  getUsageSummary: (
+    familyId: string,
+    params?: {
+      device_id?: string;
+      device_ids?: string;
+      child_user_id?: string;
+      from_date?: string;
+      to_date?: string;
+    }
+  ) => {
+    const query = new URLSearchParams();
+    if (params) {
+      Object.entries(params).forEach(([key, value]) => {
+        if (value !== undefined && value !== null && value !== "") {
+          query.set(key, String(value));
+        }
+      });
+    }
+    return fetchJson(`/api/v1/families/${familyId}/usage/summary?${query.toString()}`) as Promise<UsageSummary>;
+  },
+
+  listUsage: (
+    familyId: string,
+    params?: {
+      skip?: number;
+      limit?: number;
+      process_name?: string;
+      window_title?: string;
+      device_id?: string;
+      from_date?: string;
+      to_date?: string;
+      sort_by?: string;
+      sort_order?: "asc" | "desc";
+      q?: string;
+    }
+  ) => {
+    const query = new URLSearchParams();
+    if (params) {
+      Object.entries(params).forEach(([key, value]) => {
+        if (value !== undefined && value !== null && value !== "") {
+          query.set(key, String(value));
+        }
+      });
+    }
+    return fetchJson(`/api/v1/families/${familyId}/usage?${query.toString()}`) as Promise<{
+      items: UsageEntry[];
+      total: number;
+    }>;
+  },
+
+  listUsageApps: (
+    familyId: string,
+    params?: {
+      skip?: number;
+      limit?: number;
+      device_id?: string;
+      device_ids?: string;
+      child_user_id?: string;
+      from_date?: string;
+      to_date?: string;
+      sort_by?: string;
+      sort_order?: "asc" | "desc";
+      q?: string;
+    }
+  ) => {
+    const query = new URLSearchParams();
+    if (params) {
+      Object.entries(params).forEach(([key, value]) => {
+        if (value !== undefined && value !== null && value !== "") {
+          query.set(key, String(value));
+        }
+      });
+    }
+    return fetchJson(`/api/v1/families/${familyId}/usage/apps?${query.toString()}`) as Promise<{
+      items: UsageAppAggregate[];
+      total: number;
+    }>;
+  },
+};
+
+export interface PolicyRule {
+  type: "app" | "web" | "time" | "location";
+  action: "block" | "allow" | "alert";
+  target?: string;
+  details?: Record<string, unknown>;
+}
+
+export interface MlSettings {
+  screen_text_analysis_enabled: boolean;
+  scan_mode: string;
+  scan_packages: string[];
+  scan_interval_seconds: number;
+  max_text_length: number;
+  pause_on_low_battery: boolean;
+  pause_when_screen_off: boolean;
+  risk_threshold: number;
+}
+
+export interface Policy {
+  version: number;
+  rules: PolicyRule[];
+  app_rules: Record<string, unknown>[];
+  web_rules: Record<string, unknown>[];
+  time_rules: Record<string, unknown>[];
+  location_rules: Record<string, unknown>[];
+  ml_settings: MlSettings;
+}
+
+export interface Family {
+  id: string;
+  name: string;
+  members: { id: string; user_id: string; role: string; name: string; email: string }[];
+  devices: {
+    id: string;
+    name: string;
+    platform: string;
+    child_user_id?: string;
+    is_paired?: boolean;
+    last_check_in?: string;
+    last_location?: { latitude: number; longitude: number; updated_at: string };
+  }[];
+}
+
+export interface Alert {
+  id: string;
+  category: string;
+  severity: string;
+  summary: string;
+  confidence: number | null;
+  created_at: string;
+  device_id: string;
+  acknowledged_at?: string | null;
+}
+
+export interface UsageEntry {
+  id: string;
+  device_id: string;
+  device_name: string;
+  process_name: string;
+  window_title: string | null;
+  started_at: string;
+  duration_seconds: number;
+  created_at: string;
+}
+
+export interface UsageAppAggregate {
+  process_name: string;
+  total_seconds: number;
+  sessions: number;
+}
+
+export interface UsageSummary {
+  total_seconds: number;
+  total_sessions: number;
+  top_apps: { process_name: string; total_seconds: number; sessions: number }[];
+  daily_totals: { date: string; total_seconds: number }[];
+  device_totals: { device_id: string; device_name: string; total_seconds: number; sessions: number }[];
+}

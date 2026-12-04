@@ -1,0 +1,23 @@
+# Copy this file to docker-compose.override.yml to customize your local setup.
+# It is gitignored so your secrets stay local.
+
+services:
+  server:
+    environment:
+      - JWT_SECRET=your-super-secret-jwt-key
+      # Default is LLM_ENABLED=false. Set to true only if you want optional server-side analysis.
+      - LLM_ENABLED=false
+      - LLM_BASE_URL=http://localhost:4000
+      - LLM_MODEL=ollama/llama3.2
+      - LLM_API_KEY=
+      # Optional instant parent push notifications (ntfy or generic webhook)
+      - NOTIFY_ENABLED=false
+      - NOTIFY_NTFY_URL=
+      - NOTIFY_NTFY_TOKEN=
+      - NOTIFY_WEBHOOK_URL=
+      - NOTIFY_MIN_SEVERITY=high
+      - NOTIFY_DASHBOARD_URL=http://localhost:3000/dashboard/alerts
+  litellm:
+    environment:
+      - OPENAI_API_KEY=sk-...
+      - ANTHROPIC_API_KEY=sk-ant-...

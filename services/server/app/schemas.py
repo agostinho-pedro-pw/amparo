@@ -1,0 +1,160 @@
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, EmailStr, Field
+
+
+class ParentCreate(BaseModel):
+    email: EmailStr
+    password: str = Field(..., min_length=8)
+    name: str = Field(..., min_length=1, max_length=100)
+
+
+class ParentOut(BaseModel):
+    id: str
+    email: str
+    name: str
+
+    class Config:
+        from_attributes = True
+
+
+class Token(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+
+
+class FamilyCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+
+
+class FamilyMemberOut(BaseModel):
+    id: str
+    name: str
+    email: str
+    role: str
+
+    class Config:
+        from_attributes = True
+
+
+class DeviceOut(BaseModel):
+    id: str
+    name: str
+    platform: str
+    created_at: datetime
+    is_paired: bool = False
+    last_check_in: datetime | None = None
+
+    class Config:
+        from_attributes = True
+
+
+class FamilyOut(BaseModel):
+    id: str
+    name: str
+    members: list[FamilyMemberOut] = []
+    devices: list[DeviceOut] = []
+
+    class Config:
+        from_attributes = True
+
+
+class PolicyRule(BaseModel):
+    type: str
+    action: str
+    target: str | None = None
+    details: dict[str, Any] = {}
+
+
+class MlSettings(BaseModel):
+    screen_text_analysis_enabled: bool = True
+    scan_mode: str = "all"
+    scan_packages: list[str] = []
+    scan_interval_seconds: int = 5
+    max_text_length: int = 2000
+    pause_on_low_battery: bool = True
+    pause_when_screen_off: bool = True
+    risk_threshold: float = Field(0.8, ge=0.0, le=1.0)
+
+
+class Policy(BaseModel):
+    version: int = 1
+    rules: list[PolicyRule] = []
+    app_rules: list[dict[str, Any]] = []
+    web_rules: list[dict[str, Any]] = []
+    time_rules: list[dict[str, Any]] = []
+    location_rules: list[dict[str, Any]] = []
+    ml_settings: MlSettings = MlSettings()
+
+
+class AlertPayload(BaseModel):
+    category: str = Field(..., min_length=1)
+    severity: str = "medium"
+    summary: str = Field(..., min_length=1)
+    details: str | None = None
+    confidence: float | None = Field(None, ge=0.0, le=1.0)
+
+
+class AlertOut(BaseModel):
+    id: str
+    category: str
+    severity: str
+    summary: str
+    confidence: float | None = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class AppUsageEntry(BaseModel):
+    process_name: str = Field(..., min_length=1)
+    window_title: str | None = None
+    started_at: datetime
+    duration_seconds: int = Field(..., ge=0)
+
+
+class AppUsagePayload(BaseModel):
+    entries: list[AppUsageEntry] = []
+
+
+class AppUsageAggregate(BaseModel):
+    process_name: str
+    total_seconds: int
+    sessions: int
+
+
+class UsageEntryOut(BaseModel):
+    id: str
+    device_id: str
+    device_name: str
+    process_name: str
+    window_title: str | None = None
+    started_at: datetime
+    duration_seconds: int
+    created_at: datetime
+
+
+class UsageEntriesResponse(BaseModel):
+    items: list[UsageEntryOut]
+    total: int
+
+
+class UsageAppAggregate(BaseModel):
+    process_name: str
+    total_seconds: int
+    sessions: int
+
+
+class UsageAppsResponse(BaseModel):
+    items: list[UsageAppAggregate]
+    total: int
+
+
+class UsageSummary(BaseModel):
+    total_seconds: int
+    total_sessions: int
+    top_apps: list[dict[str, Any]]
+    daily_totals: list[dict[str, Any]]
+    device_totals: list[dict[str, Any]]
